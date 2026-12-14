@@ -1,1 +1,1 @@
-# yt-dlp-firefox-plugin
+# yd-firefox-plugin
