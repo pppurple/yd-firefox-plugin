@@ -1,27 +1,50 @@
-/*
-function listenForClicks() {
-    document.addEventListener("click", (e) => {
-        console.log("id:" + e.target.id);
-        browser.runtime.sendMessage({ formatCode: e.target.id });
-    });
+function setInitialStatus(message) {
+    const statusContainer = document.getElementById("status-container");
+    if (!statusContainer) {
+        return;
+    }
+    statusContainer.textContent = "";
+    const msgEl = document.createElement("div");
+    msgEl.className = "status-message";
+    msgEl.textContent = message;
+    statusContainer.appendChild(msgEl);
 }
 
-listenForClicks();
+function showClickFeedback(formatCode) {
+    const statusContainer = document.getElementById("status-container");
+    if (!statusContainer) {
+        return;
+    }
+    let feedback = statusContainer.querySelector(".status-message");
+    if (!feedback) {
+        feedback = document.createElement("div");
+        feedback.className = "status-message";
+        statusContainer.appendChild(feedback);
+    }
+    feedback.textContent = `ダウンロードを開始しました: ${formatCode}`;
+}
 
-// Get list from native app
-browser.runtime.sendMessage({ init: true });
-*/
-
-
-async function listenForClicks() {
+function listenForClicks() {
     document.addEventListener("click", async (e) => {
-        console.log("id:" + e.target.id);
-        await browser.runtime.sendMessage({ formatCode: e.target.id });
+        if (!(e.target instanceof Element)) {
+            return;
+        }
+        const row = e.target.closest("tr[data-format-code]");
+        if (!row) {
+            return;
+        }
+        const formatCode = row.dataset.formatCode;
+        if (!formatCode) {
+            return;
+        }
+        console.log("formatCode:", formatCode);
+        showClickFeedback(formatCode);
+        await browser.runtime.sendMessage({ formatCode });
     });
 }
 
 (async () => {
-    await listenForClicks();
-    // Get list from native app
+    setInitialStatus("フォーマット一覧を取得中...");
+    listenForClicks();
     await browser.runtime.sendMessage({ init: true });
 })();
