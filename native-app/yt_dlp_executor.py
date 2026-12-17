@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 
 import json
+import locale
 import logging
 import os
 import struct
@@ -135,13 +136,25 @@ def build_list_response(raw_info, url):
     }
 
 
+def _decode_output(data, encoding):
+    """Decode subprocess bytes output while accepting str for test mocks."""
+    if data is None:
+        return ""
+    if isinstance(data, str):
+        return data
+    return data.decode(encoding, errors="replace")
+
+
 def run_list(url, base_yt_dir=BASE_YT_DIR):
     """Fetch format metadata as JSON via yt-dlp -J."""
     yt_dlp_exe = os.path.join(base_yt_dir, "yt-dlp.exe")
+    config_file = get_config_file(url)
     command = [
         yt_dlp_exe,
         url,
         "-J",
+        "--config-location",
+        os.path.join(base_yt_dir, config_file),
         "--no-playlist",
         "--no-warnings",
         "--format-sort-force",
@@ -156,20 +169,22 @@ def run_list(url, base_yt_dir=BASE_YT_DIR):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             shell=False,
-            encoding="utf-8",
-            errors="replace",
         )
     except OSError as exc:
         logger.error("Failed to run yt-dlp for list: %s", exc)
         return {"type": "list", "error": f"yt-dlp の起動に失敗しました: {exc}"}
 
+    stderr_encoding = locale.getpreferredencoding(False) or "utf-8"
+    stdout_text = _decode_output(res.stdout, "utf-8")
+    stderr_text = _decode_output(res.stderr, stderr_encoding)
+
     if res.returncode != 0:
-        err_msg = (res.stderr or res.stdout or f"exit code {res.returncode}").strip()
+        err_msg = (stderr_text or stdout_text or f"exit code {res.returncode}").strip()
         logger.error("yt-dlp -J failed (%s): %s", res.returncode, err_msg)
         return {"type": "list", "error": err_msg}
 
     try:
-        raw_info = json.loads(res.stdout)
+        raw_info = json.loads(stdout_text)
     except json.JSONDecodeError as exc:
         logger.error("Failed to parse yt-dlp JSON output: %s", exc)
         return {"type": "list", "error": f"yt-dlp 出力の JSON パースに失敗しました: {exc}"}
@@ -194,13 +209,14 @@ def run_download(url, format_code, base_yt_dir=BASE_YT_DIR, download_dir=DOWNLOA
     logger.info("formatCode: %s", format_code)
     logger.info("command: %s", command)
 
+    output_encoding = locale.getpreferredencoding(False) or "utf-8"
     try:
         res = subprocess.run(
             command,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             shell=False,
-            encoding="utf-8",
+            encoding=output_encoding,
             errors="replace",
         )
     except OSError as exc:

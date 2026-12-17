@@ -87,16 +87,17 @@ class TestSubprocessExecution(unittest.TestCase):
                         {"format_id": "a-128", "ext": "m4a", "vcodec": "none", "acodec": "mp4a", "abr": 128},
                     ],
                 }
-            ),
-            stderr="",
+            ).encode("utf-8"),
+            stderr=b"",
         )
         url = "https://tver.jp/episodes/ep1?foo=1&bar=2"
         res = executor.run_list(url, base_yt_dir="C:\\yt")
 
         args, kwargs = mock_run.call_args
         self.assertEqual(kwargs["shell"], False)
-        self.assertEqual(kwargs["encoding"], "utf-8")
         self.assertIn("-J", args[0])
+        self.assertIn("--config-location", args[0])
+        self.assertIn("C:\\yt\\yt-dlp-tver.conf", args[0])
         self.assertIn("--no-playlist", args[0])
         self.assertIn(url, args[0])
         self.assertEqual(res["siteType"], "tver")
@@ -104,10 +105,23 @@ class TestSubprocessExecution(unittest.TestCase):
 
     @patch("yt_dlp_executor.subprocess.run")
     def test_run_list_error_returns_error_payload(self, mock_run):
-        mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="ERROR: Unsupported URL")
+        mock_run.return_value = MagicMock(returncode=1, stdout=b"", stderr=b"ERROR: Unsupported URL")
         res = executor.run_list("https://example.com/bad", base_yt_dir="C:\\yt")
         self.assertEqual(res["type"], "list")
         self.assertIn("Unsupported URL", res["error"])
+
+    @patch("yt_dlp_executor.locale.getpreferredencoding", return_value="cp932")
+    @patch("yt_dlp_executor.subprocess.run")
+    def test_run_list_decodes_cp932_stderr(self, mock_run, _mock_enc):
+        mock_run.return_value = MagicMock(
+            returncode=1,
+            stdout=b"",
+            stderr="エラー: 取得できません".encode("cp932"),
+        )
+        res = executor.run_list("https://www.youtube.com/watch?v=abc", base_yt_dir="C:\\yt")
+        self.assertEqual(res["error"], "エラー: 取得できません")
+        args, _ = mock_run.call_args
+        self.assertIn("C:\\yt\\yt-dlp-youtube.conf", args[0])
 
     @patch("yt_dlp_executor.subprocess.run")
     def test_run_download_tver_combo_and_best(self, mock_run):
@@ -131,9 +145,10 @@ class TestSubprocessExecution(unittest.TestCase):
             base_yt_dir="C:\\yt",
             download_dir="D:\\dl",
         )
-        args2, _ = mock_run.call_args
+        args2, kwargs2 = mock_run.call_args
         self.assertNotIn("-f", args2[0])
         self.assertIn("yt-dlp-youtube.conf", args2[0][3])
+        self.assertTrue(kwargs2["encoding"])
 
 
 class TestNativeMessagingIO(unittest.TestCase):

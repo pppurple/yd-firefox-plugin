@@ -92,6 +92,7 @@ function formatBitrate(tbr) {
 
 function buildAudioOptions(formats) {
     const options = [
+        { value: "auto", label: "自動 (映像と同じ形式を優先)" },
         { value: "ba", label: "ba (最高音質 / 自動)" },
         { value: "wa", label: "wa (最低音質 / 自動)" },
     ];
@@ -133,20 +134,37 @@ function buildNote(fmt, siteType) {
     return parts.join(" ") || "-";
 }
 
-function getRowValues(fmt, siteType, selectedAudio) {
+function resolveAudioSelector(fmt, formats, selectedAudio) {
+    if (selectedAudio !== "auto") {
+        return selectedAudio;
+    }
+    const audioFormats = formats.filter((f) => classifyFormat(f) === "audio_only");
+    if (fmt.ext === "mp4" && audioFormats.some((f) => f.ext === "m4a")) {
+        return "ba[ext=m4a]";
+    }
+    if (fmt.ext === "webm" && audioFormats.some((f) => f.ext === "webm")) {
+        return "ba[ext=webm]";
+    }
+    return "ba";
+}
+
+function getRowValues(fmt, formats, siteType, selectedAudio) {
     const kind = classifyFormat(fmt);
     const isVideoOnly = kind === "video_only";
-    const formatCode = isVideoOnly && selectedAudio
-        ? `${fmt.format_id}+${selectedAudio}`
+    const resolvedAudio = isVideoOnly && selectedAudio
+        ? resolveAudioSelector(fmt, formats, selectedAudio)
+        : "";
+    const formatCode = isVideoOnly && resolvedAudio
+        ? `${fmt.format_id}+${resolvedAudio}`
         : fmt.format_id;
 
     const vcodecText = shortCodec(fmt.vcodec);
-    const acodecText = isVideoOnly && selectedAudio
-        ? `+${selectedAudio}`
+    const acodecText = isVideoOnly && resolvedAudio
+        ? `+${resolvedAudio}`
         : shortCodec(fmt.acodec);
 
-    const codecsSummary = isVideoOnly && selectedAudio
-        ? `${vcodecText} + ${selectedAudio}`
+    const codecsSummary = isVideoOnly && resolvedAudio
+        ? `${vcodecText} + ${resolvedAudio}`
         : kind === "audio_only"
             ? acodecText
             : `${vcodecText} / ${acodecText}`;
@@ -262,7 +280,7 @@ function renderFormatTable(doc, response, state) {
     });
 
     visibleFormats.forEach((fmt) => {
-        const rowData = getRowValues(fmt, siteType, state.selectedAudio);
+        const rowData = getRowValues(fmt, formats, siteType, state.selectedAudio);
         const tr = doc.createElement("tr");
         tr.dataset.formatCode = rowData.formatCode;
         if (rowData.isVideoOnly) {
@@ -396,7 +414,7 @@ function handleFormatListResponse(response) {
     const formats = response.formats || [];
     const hasVideoOnly = formats.some((fmt) => classifyFormat(fmt) === "video_only");
     const state = {
-        selectedAudio: "ba",
+        selectedAudio: "auto",
         filter: hasVideoOnly ? "combined_or_muxed" : "all",
     };
 
@@ -412,6 +430,14 @@ function handleFormatListResponse(response) {
 // Store active downloads by unique request ID
 const activeDownloads = new Map();
 let nextDownloadId = 1;
+let errorBadgeTimer = null;
+
+function clearErrorBadgeTimer() {
+    if (errorBadgeTimer !== null) {
+        clearTimeout(errorBadgeTimer);
+        errorBadgeTimer = null;
+    }
+}
 
 /*
  * Updates the browser action badge with current download count.
@@ -419,11 +445,25 @@ let nextDownloadId = 1;
 function updateBadge() {
     const count = activeDownloads.size;
     if (count > 0) {
+        clearErrorBadgeTimer();
         browser.browserAction.setBadgeText({ text: count.toString() });
         browser.browserAction.setBadgeBackgroundColor({ color: "#4CAF50" });
-    } else {
+    } else if (errorBadgeTimer === null) {
         browser.browserAction.setBadgeText({ text: "" });
     }
+}
+
+function showErrorBadge() {
+    if (activeDownloads.size > 0) {
+        return;
+    }
+    clearErrorBadgeTimer();
+    browser.browserAction.setBadgeText({ text: "ERR" });
+    browser.browserAction.setBadgeBackgroundColor({ color: "#d93025" });
+    errorBadgeTimer = setTimeout(() => {
+        errorBadgeTimer = null;
+        updateBadge();
+    }, 6000);
 }
 
 /*
@@ -432,6 +472,8 @@ function updateBadge() {
  */
 async function listenForPopup(message) {
     if (message.init) {
+        clearErrorBadgeTimer();
+        updateBadge();
         browser.tabs.query({ active: true, lastFocusedWindow: true }, (tabs) => {
             const url = tabs && tabs[0] && tabs[0].url;
             if (!url || !/^https?:\/\//i.test(url)) {
@@ -488,12 +530,17 @@ async function listenForPopup(message) {
 
             downloadPort.onMessage.addListener((response) => {
                 if (response.type === "download") {
+                    cleanup();
                     if (response.error) {
                         console.error("Download failed:", response.error, response.url);
+                        showErrorBadge();
+                        const doc = getPopupDocument();
+                        if (doc) {
+                            renderStatus(doc, { error: response.error });
+                        }
                     } else {
                         console.log("Download complete:", response.url, response.formatCode);
                     }
-                    cleanup();
                     downloadPort.disconnect();
                 }
             });
